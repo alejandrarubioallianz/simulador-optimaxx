@@ -1,0 +1,297 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>OptiMaxx Plus – Simulador 2026</title>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/react/18.2.0/umd/react.production.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/react-dom/18.2.0/umd/react-dom.production.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/babel-standalone/7.23.2/babel.min.js"></script>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body { background: #F5F7FA; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+    input[type=range] { -webkit-appearance: none; appearance: none; width: 100%; height: 6px; border-radius: 3px; outline: none; cursor: pointer; }
+    input[type=range]::-webkit-slider-thumb { -webkit-appearance: none; appearance: none; width: 20px; height: 20px; border-radius: 50%; background: #0F3D7A; cursor: pointer; }
+  </style>
+</head>
+<body>
+  <div id="root"></div>
+  <script type="text/babel">
+    const { useState, useMemo, Fragment } = React;
+
+    function App() {
+      const UMA = 117.31;
+      const inflacion = 3.69;
+      const UMA_ANUAL_EXENTA = 3710000;
+
+      const [edad, setEdad] = useState(30);
+      const [aportacion, setAportacion] = useState(2000);
+      const [plazo, setPlazo] = useState(25);
+      const [tasa, setTasa] = useState(10);
+      const [articulo, setArticulo] = useState('93');
+      const [conInflacion, setConInflacion] = useState(true);
+      const [nombreCliente, setNombreCliente] = useState('Cliente Allianz');
+      const [mostrarReporte, setMostrarReporte] = useState(false);
+
+      const articulosConfig = {
+        '93':  { max: 25000, nombre: 'Art. 93 (NO Deducible)', edadExencion: 60,  requisitosExencion: 'A partir de 60 años cumplidos', tipoExencion: 'total' },
+        '151': { max: 17000, nombre: 'Art. 151 (Deducible)',   edadExencion: 65,  requisitosExencion: 'A partir de 65 años cumplidos', tipoExencion: 'parcial' },
+        '185': { max: 12500, nombre: 'Art. 185',               edadExencion: null, requisitosExencion: 'No aplica exención',            tipoExencion: 'ninguna' }
+      };
+
+      const config = articulosConfig[articulo];
+      const bonoPorcentaje = plazo <= 12 ? 0.15 : plazo <= 24 ? 0.35 : 0.60;
+      const tasaMensual = tasa / 100 / 12;
+      const cargoFijo = 15 * UMA;
+      const edadMaximaTabla = config.edadExencion ? Math.max(65, config.edadExencion) : 65;
+
+      const proyecciones = useMemo(() => {
+        const res = [];
+        let saldoBase = 0, saldoBono = 0;
+        const tasaMensualInflacion = conInflacion ? inflacion / 100 / 12 : 0;
+        const tasaMensualBono = Math.min((inflacion + 5) / 100 / 12, 9 / 100 / 12);
+        const anios = Math.max(plazo, edadMaximaTabla - edad);
+
+        for (let year = 1; year <= anios; year++) {
+          let aportacionYear = 0;
+          const esConAportacion = year <= plazo;
+          const edadActual = edad + year;
+
+          for (let mes = 1; mes <= 12; mes++) {
+            const mesGlobal = (year - 1) * 12 + mes;
+            let aportMes = 0;
+            if (esConAportacion) {
+              aportMes = conInflacion && mesGlobal > 1
+                ? aportacion * Math.pow(1 + tasaMensualInflacion, mesGlobal - 1)
+                : aportacion;
+              aportacionYear += aportMes;
+            }
+            saldoBase = saldoBase * (1 + tasaMensual) + aportMes;
+            if (esConAportacion) {
+              if (mesGlobal <= 18) {
+                saldoBase -= saldoBase * 0.001;
+                if ([3,6,9,12].includes(mes)) saldoBase -= saldoBase * 0.009;
+              } else {
+                saldoBase -= saldoBase * 0.001 + cargoFijo;
+              }
+              saldoBono += aportMes * bonoPorcentaje;
+            }
+          }
+          saldoBono = saldoBono * (1 + tasaMensualBono) * 0.999;
+
+          const base = Math.round(saldoBase), bono = Math.round(saldoBono);
+          const total = base + bono;
+          const cumpleExencion = edadActual >= (config.edadExencion || 999);
+          let imp = 0, esExento = false;
+
+          if (cumpleExencion) {
+            if (config.tipoExencion === 'total') { esExento = true; }
+            else if (config.tipoExencion === 'parcial') {
+              const exc = Math.max(0, total - UMA_ANUAL_EXENTA);
+              imp = Math.round(exc * 0.20);
+              esExento = exc <= 0;
+            }
+          } else {
+            imp = config.tipoExencion === 'ninguna' ? Math.round(total * 0.35) : Math.round(total * 0.20);
+          }
+
+          res.push({ year, edad: edadActual, aportacion: Math.round(aportacionYear), saldoBase: base, saldoBono: bono, totalSinImpuestos: total, impuestos: imp, totalConImpuestos: Math.max(0, total - imp), esConAportacion, esExento });
+        }
+        return res;
+      }, [edad, aportacion, plazo, tasa, conInflacion, bonoPorcentaje, tasaMensual, cargoFijo, config, edadMaximaTabla]);
+
+      const pf = proyecciones[proyecciones.length - 1] || {};
+      const totalAportado = proyecciones.filter(p => p.esConAportacion).reduce((s, p) => s + p.aportacion, 0);
+      const rendimiento = (pf.totalConImpuestos || 0) - totalAportado;
+      const multiplicador = (pf.totalConImpuestos || 0) / (totalAportado || 1);
+
+      const fmt = v => new Intl.NumberFormat('es-MX', { style: 'currency', currency: 'MXN', minimumFractionDigits: 0 }).format(v || 0);
+      const sl = { width:'100%', height:'6px', borderRadius:'3px', outline:'none', WebkitAppearance:'none', appearance:'none', cursor:'pointer' };
+
+      return (
+        <div style={{ minHeight:'100vh', background:'#F5F7FA', padding:'0.8rem' }}>
+
+          <div style={{ textAlign:'center', marginBottom:'1.5rem' }}>
+            <h1 style={{ fontSize:'1.8rem', fontWeight:'700', color:'#0F3D7A' }}>OptiMaxx Plus</h1>
+            <p style={{ fontSize:'0.85rem', color:'#7A8FA3', marginTop:'0.3rem' }}>Simulador 2026</p>
+          </div>
+
+          <div style={{ background:'linear-gradient(135deg,#0F3D7A,#1B5BAD)', borderRadius:'16px', padding:'1.5rem', marginBottom:'1.5rem', color:'white', boxShadow:'0 8px 24px rgba(15,61,122,.15)' }}>
+            <p style={{ fontSize:'0.8rem', opacity:.85, textTransform:'uppercase', letterSpacing:'.5px', marginBottom:'.5rem' }}>Tu fondo a los {pf.edad} años</p>
+            <h2 style={{ fontSize:'2.8rem', fontWeight:'700', lineHeight:'1', marginBottom:'1.2rem' }}>{fmt(pf.totalConImpuestos)}</h2>
+            <div style={{ display:'grid', gridTemplateColumns:'1fr 1fr', gap:'1rem', fontSize:'0.85rem' }}>
+              <div style={{ background:'rgba(255,255,255,.15)', padding:'.8rem', borderRadius:'8px' }}>
+                <p style={{ margin:'0 0 .3rem', opacity:.85 }}>Total Aportado</p>
+                <p style={{ margin:0, fontSize:'1.3rem', fontWeight:'600' }}>{fmt(totalAportado)}</p>
+              </div>
+              <div style={{ background:'rgba(255,255,255,.15)', padding:'.8rem', borderRadius:'8px' }}>
+                <p style={{ margin:'0 0 .3rem', opacity:.85 }}>Ganancias Netas</p>
+                <p style={{ margin:0, fontSize:'1.3rem', fontWeight:'600' }}>{fmt(rendimiento)}</p>
+              </div>
+            </div>
+            <div style={{ marginTop:'1rem', paddingTop:'1rem', borderTop:'1px solid rgba(255,255,255,.2)', fontSize:'.8rem', opacity:.9 }}>
+              <p style={{ margin:'.3rem 0' }}>📊 Multiplicador: <strong>{multiplicador.toFixed(1)}x</strong></p>
+              <p style={{ margin:'.3rem 0' }}>🏆 El bono crece con rendimientos desde el inicio</p>
+              {pf.esExento && <p style={{ margin:'.3rem 0', color:'#FFD700' }}>✓ EXENTO de impuestos</p>}
+            </div>
+          </div>
+
+          <div style={{ background:'white', borderRadius:'12px', padding:'1.2rem', marginBottom:'1.5rem', boxShadow:'0 2px 8px rgba(0,0,0,.08)' }}>
+            <h3 style={{ fontSize:'1rem', fontWeight:'600', color:'#0F3D7A', marginBottom:'1rem' }}>Configura tu plan</h3>
+
+            <div style={{ marginBottom:'1.5rem', padding:'1rem', background:'#E3F2FD', borderRadius:'8px', borderLeft:'4px solid #003d7a' }}>
+              <label style={{ display:'block', marginBottom:'.6rem', fontSize:'.9rem', fontWeight:'600', color:'#003d7a' }}>Nombre del Cliente</label>
+              <input type="text" value={nombreCliente} onChange={e => setNombreCliente(e.target.value)}
+                style={{ width:'100%', padding:'.8rem', border:'1px solid #003d7a', borderRadius:'5px', fontSize:'.95rem' }}
+                placeholder="Ej: Juan Pérez" />
+            </div>
+
+            <button onClick={() => setMostrarReporte(true)}
+              style={{ width:'100%', padding:'.8rem', background:'#003d7a', color:'white', border:'none', borderRadius:'6px', fontSize:'.95rem', fontWeight:'600', cursor:'pointer', marginBottom:'1.5rem' }}>
+              📄 Ver Reporte
+            </button>
+
+            {[
+              { label:'Edad Actual', value:`${edad} años`, min:18, max:65, val:edad, set:setEdad, step:1, bg:'#E0E8F0', color:'#0F3D7A' },
+              { label:'Aportación Mensual', value:fmt(aportacion), min:2000, max:config.max, val:aportacion, set:setAportacion, step:100, bg:'#E0E8F0', color:'#0F3D7A' },
+              { label:'Plazo Comprometido', value:`${plazo} años`, min:10, max:25, val:plazo, set:setPlazo, step:1, bg:'#E0E8F0', color:'#0F3D7A', sub:`Bono: ${Math.round(bonoPorcentaje*100)}%` },
+              { label:'Tasa Anual Proyectada', value:`${tasa}%`, min:3, max:15, val:tasa, set:setTasa, step:0.5, bg:'#E0F0E4', color:'#2CAF5C' },
+            ].map(({ label, value, min, max, val, set, step, bg, color, sub }) => (
+              <div key={label} style={{ marginBottom:'1.5rem' }}>
+                <div style={{ display:'flex', justifyContent:'space-between', marginBottom:'.6rem' }}>
+                  <label style={{ fontSize:'.9rem', fontWeight:'500', color:'#333' }}>{label}</label>
+                  <span style={{ fontSize:'1rem', fontWeight:'700', color }}>{value}</span>
+                </div>
+                <input type="range" min={min} max={max} value={val} step={step}
+                  onChange={e => set(step < 1 ? parseFloat(e.target.value) : parseInt(e.target.value))}
+                  style={{ ...sl, background: bg }} />
+                {sub && <p style={{ fontSize:'.75rem', color:'#7A8FA3', marginTop:'.4rem', textAlign:'center' }}>{sub}</p>}
+              </div>
+            ))}
+
+            <div style={{ marginBottom:'1.5rem' }}>
+              <p style={{ fontSize:'.9rem', fontWeight:'600', color:'#333', marginBottom:'.8rem' }}>Artículo LISR</p>
+              <div style={{ display:'grid', gridTemplateColumns:'1fr 1fr 1fr', gap:'.6rem' }}>
+                {Object.entries(articulosConfig).map(([k, a]) => (
+                  <button key={k} onClick={() => setArticulo(k)}
+                    style={{ padding:'.8rem', borderRadius:'8px', border: articulo===k ? '2px solid #0F3D7A' : '2px solid #E0E8F0', background: articulo===k ? '#0F3D7A' : 'white', color: articulo===k ? 'white' : '#333', fontSize:'.75rem', fontWeight:'600', cursor:'pointer' }}>
+                    {a.nombre}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div style={{ display:'flex', alignItems:'center', gap:'.8rem', padding:'1rem', background:'#F0F5FB', borderRadius:'8px' }}>
+              <input type="checkbox" checked={conInflacion} onChange={e => setConInflacion(e.target.checked)}
+                style={{ width:'20px', height:'20px', cursor:'pointer', accentColor:'#0F3D7A' }} />
+              <label style={{ fontSize:'.9rem', color:'#333', fontWeight:'500' }}>
+                Incrementar con inflación ({inflacion}%)
+              </label>
+            </div>
+          </div>
+
+          <div style={{ background:'#E8F5E9', border:'2px solid #2CAF5C', borderRadius:'12px', padding:'1rem', marginBottom:'1.5rem', fontSize:'.85rem' }}>
+            <p style={{ fontWeight:'600', color:'#1B5E20', marginBottom:'.5rem' }}>✓ Requisitos de Exención – {config.nombre}</p>
+            <p style={{ color:'#333', fontSize:'.8rem' }}>{config.requisitosExencion}</p>
+          </div>
+
+          <div style={{ background:'white', borderRadius:'12px', padding:'1.2rem', marginBottom:'1rem', boxShadow:'0 2px 8px rgba(0,0,0,.08)' }}>
+            <h3 style={{ fontSize:'1rem', fontWeight:'600', color:'#0F3D7A', marginBottom:'1rem' }}>Proyecciones año a año</h3>
+            <div style={{ overflowX:'auto', fontSize:'.6rem' }}>
+              <table style={{ width:'100%', borderCollapse:'collapse' }}>
+                <thead>
+                  <tr style={{ background:'#F0F5FB', borderBottom:'2px solid #D5E0EB' }}>
+                    {['Año','Edad','Aport.','Base','Bono','Retención','Total'].map((h,i) => (
+                      <th key={h} style={{ padding:'.5rem .2rem', textAlign: i<2?'left':'right', fontWeight:'600', color: i===4?'#FF9800': i===5?'#D32F2F':'#0F3D7A', fontSize:'.6rem' }}>{h}</th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody>
+                  {proyecciones.map((row, idx) => (
+                    <Fragment key={idx}>
+                      {row.esConAportacion && !proyecciones[idx+1]?.esConAportacion && (
+                        <tr style={{ background:'#E8F5E9', borderTop:'2px dashed #2CAF5C', borderBottom:'2px dashed #2CAF5C' }}>
+                          <td colSpan={7} style={{ padding:'.6rem', textAlign:'center', fontSize:'.6rem', color:'#2CAF5C', fontWeight:'600', fontStyle:'italic' }}>
+                            FASE 2: CAPITAL CRECIENDO SIN APORTAR
+                          </td>
+                        </tr>
+                      )}
+                      <tr style={{ borderBottom:'1px solid #E8EEF5', background: !row.esConAportacion ? '#F5F5F5' : idx%2===0 ? 'transparent' : '#F9FAFC' }}>
+                        <td style={{ padding:'.4rem .2rem', color:'#0F3D7A', fontWeight:'600', fontSize:'.6rem' }}>{row.year}</td>
+                        <td style={{ padding:'.4rem .2rem', color:'#0F3D7A', fontSize:'.6rem' }}>{row.edad}</td>
+                        <td style={{ padding:'.4rem .2rem', textAlign:'right', color: row.esConAportacion?'#666':'#999', fontSize:'.6rem' }}>{row.esConAportacion ? fmt(row.aportacion) : '-'}</td>
+                        <td style={{ padding:'.4rem .2rem', textAlign:'right', color:'#666', fontSize:'.6rem' }}>{fmt(row.saldoBase)}</td>
+                        <td style={{ padding:'.4rem .2rem', textAlign:'right', color:'#FF9800', fontWeight:'600', fontSize:'.6rem' }}>{fmt(row.saldoBono)}</td>
+                        <td style={{ padding:'.4rem .2rem', textAlign:'right', fontWeight:'600', fontSize:'.6rem' }}>
+                          {row.esExento ? <span style={{ color:'#2CAF5C' }}>Exento</span> : <span style={{ color:'#D32F2F' }}>{fmt(row.impuestos)}</span>}
+                        </td>
+                        <td style={{ padding:'.4rem .2rem', textAlign:'right', fontWeight:'700', color:'#0F3D7A', fontSize:'.6rem' }}>{fmt(row.totalConImpuestos)}</td>
+                      </tr>
+                    </Fragment>
+                  ))}
+                  <tr style={{ background:'#E8F5E9', borderTop:'2px solid #2CAF5C' }}>
+                    <td colSpan={6} style={{ padding:'.6rem', color:'#1B5E20', fontSize:'.6rem', fontWeight:'600' }}>TOTAL {pf.edad} AÑOS</td>
+                    <td style={{ padding:'.6rem .2rem', textAlign:'right', color:'#1B5E20', fontSize:'.6rem', fontWeight:'600' }}>{fmt(pf.totalConImpuestos)}</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <div style={{ background:'#F3E5F5', border:'1px solid #CE93D8', borderRadius:'8px', padding:'1rem', fontSize:'.75rem', color:'#6A1B9A', lineHeight:'1.5', marginBottom:'1rem' }}>
+            <strong>⚠️ IMPORTANTE:</strong> Simulador basado en datos 2026 de OptiMaxx Plus. Los rendimientos varían según el portafolio de inversión. Consulta con tu asesor Allianz.
+          </div>
+
+          {mostrarReporte && (
+            <div style={{ position:'fixed', inset:0, background:'rgba(0,0,0,.6)', display:'flex', alignItems:'center', justifyContent:'center', zIndex:9999, padding:'.5rem' }}>
+              <div style={{ background:'white', borderRadius:'12px', width:'100%', maxHeight:'95vh', display:'flex', flexDirection:'column', padding:'1rem', overflow:'hidden' }}>
+                <div style={{ display:'flex', justifyContent:'space-between', alignItems:'center', marginBottom:'.8rem', paddingBottom:'.8rem', borderBottom:'2px solid #003d7a', flexShrink:0 }}>
+                  <h2 style={{ color:'#003d7a', fontSize:'1.1rem', fontWeight:'700' }}>Reporte – {nombreCliente}</h2>
+                  <button onClick={() => setMostrarReporte(false)}
+                    style={{ background:'#E0E0E0', border:'none', borderRadius:'50%', width:'28px', height:'28px', fontSize:'1rem', cursor:'pointer' }}>✕</button>
+                </div>
+                <div style={{ background:'linear-gradient(135deg,#003d7a,#1b5ba8)', color:'white', padding:'1rem', borderRadius:'8px', marginBottom:'.8rem', flexShrink:0 }}>
+                  <p style={{ fontSize:'.75rem', opacity:.9, marginBottom:'.4rem' }}>FONDO PROYECTADO</p>
+                  <h3 style={{ fontSize:'2rem', fontWeight:'700', marginBottom:'.8rem' }}>{fmt(pf.totalConImpuestos)}</h3>
+                  <div style={{ display:'grid', gridTemplateColumns:'1fr 1fr 1fr', gap:'.5rem', fontSize:'.8rem' }}>
+                    <div><p style={{ opacity:.8, marginBottom:'.2rem' }}>Aportado</p><p style={{ fontWeight:'600' }}>{fmt(totalAportado)}</p></div>
+                    <div><p style={{ opacity:.8, marginBottom:'.2rem' }}>Ganancias</p><p style={{ fontWeight:'600' }}>{fmt(rendimiento)}</p></div>
+                    <div><p style={{ opacity:.8, marginBottom:'.2rem' }}>Multiplicador</p><p style={{ fontWeight:'600' }}>{multiplicador.toFixed(1)}x</p></div>
+                  </div>
+                </div>
+                <div style={{ flex:1, overflowY:'auto', minHeight:0 }}>
+                  <table style={{ width:'100%', borderCollapse:'collapse', fontSize:'.75rem' }}>
+                    <thead>
+                      <tr style={{ background:'#003d7a', color:'white', position:'sticky', top:0 }}>
+                        <th style={{ padding:'.4rem', textAlign:'center' }}>Año</th>
+                        <th style={{ padding:'.4rem', textAlign:'center' }}>Edad</th>
+                        <th style={{ padding:'.4rem', textAlign:'right' }}>Aportación</th>
+                        <th style={{ padding:'.4rem', textAlign:'right' }}>Retención</th>
+                        <th style={{ padding:'.4rem', textAlign:'right' }}>Total</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {proyecciones.map((r, i) => (
+                        <tr key={i} style={{ borderBottom:'1px solid #eee', background: i%2===0?'#fafafa':'white' }}>
+                          <td style={{ padding:'.35rem', textAlign:'center', color:'#003d7a', fontWeight:'600' }}>{r.year}</td>
+                          <td style={{ padding:'.35rem', textAlign:'center' }}>{r.edad}</td>
+                          <td style={{ padding:'.35rem', textAlign:'right', color:'#666' }}>{r.esConAportacion ? fmt(r.aportacion) : '-'}</td>
+                          <td style={{ padding:'.35rem', textAlign:'right', color: r.esExento?'#2d9c3f':'#D32F2F', fontWeight:'600' }}>{r.esExento ? 'Exento' : fmt(r.impuestos)}</td>
+                          <td style={{ padding:'.35rem', textAlign:'right', fontWeight:'700', color:'#003d7a' }}>{fmt(r.totalConImpuestos)}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+                <p style={{ fontSize:'.7rem', color:'#999', marginTop:'.8rem', flexShrink:0 }}>⚠️ Simulación con fines ilustrativos. Consulta con tu asesor Allianz.</p>
+              </div>
+            </div>
+          )}
+        </div>
+      );
+    }
+
+    ReactDOM.createRoot(document.getElementById('root')).render(<App />);
+  </script>
+</body>
+</html>
